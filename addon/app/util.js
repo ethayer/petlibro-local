@@ -216,18 +216,20 @@ function fmtDays(days) {
   return t("unit.days", {n: days});
 }
 
+function foodDaysWhole(days) {
+  if (days == null || days < 0) return null;
+  return Math.floor(days);
+}
+
 function foodDaysText(days) {
-  if (days == null) return "";
-  if (days < 1) return t("maint.food_days_under_one");
-  const n = days >= 10 ? Math.round(days) : Math.round(days * 10) / 10;
+  const n = foodDaysWhole(days);
+  if (n == null) return "";
+  if (n < 1) return t("maint.food_days_under_one");
   return t(n === 1 ? "maint.food_day" : "maint.food_days", {days: n});
 }
 
 function foodDaysShort(days) {
-  if (days == null) return "";
-  if (days < 1) return t("card.food_under_a_day");
-  const n = days >= 10 ? Math.round(days) : Math.max(1, Math.round(days));
-  return fmtDays(n);
+  return foodDaysText(days);
 }
 
 function fmtDuration(secs) {
