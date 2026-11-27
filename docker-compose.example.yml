@@ -5,6 +5,9 @@
 # Copy .env.example to .env for HA_TOKEN and MQTT_PASS.
 # MOSQUITTO_PASSWORD_FILE is what selects this mode. Leave it unset to keep
 # the Home Assistant app behavior.
+#
+# The upstream standalone compose, which does not manage the broker's password
+# file, is docker-compose.standalone.yml. See docs/standalone.md.
 
 services:
   petlibro-local:
