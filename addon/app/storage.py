@@ -348,13 +348,33 @@ def set_feeding_plans_tz_basis(serial: str, tz_basis: dict):
 
 # ── Feeder activity log ───────────────────────────────────────────────────────
 
-def log_feeder_event(serial: str, event_type: str, portions: int = 0, extra: dict | None = None):
-    """Append a timestamped feeder event. event_type: 'food_dispensed' | 'pet_eating'."""
+class FeedingAlreadyLogged(Exception):
+    """A dispense is already in the log near the time being recorded."""
+
+
+# A hand-entered feeding and a feeder report of the same meal land close
+# together. Farther apart than this, they are treated as two meals.
+_RECORDED_MATCH_MS = 5 * 60 * 1000
+
+
+def log_feeder_event(serial: str, event_type: str, portions: int = 0, extra: dict | None = None,
+                     ts_ms: int | None = None):
+    """Append a feeder event, kept in time order.
+
+    event_type: 'food_dispensed' | 'pet_eating'. ts_ms defaults to now, so a
+    missed dispense can be written at the time it actually happened.
+    """
     import time as _time
-    now_ms = int(_time.time() * 1000)
-    entry = {"ts": now_ms, "type": event_type, "portions": portions}
+    if isinstance(ts_ms, bool) or not isinstance(ts_ms, (int, float)):
+        now_ms = int(_time.time() * 1000)
+    else:
+        now_ms = int(ts_ms)
+    entry = {"type": event_type, "portions": portions}
     if extra:
         entry.update(extra)
+    entry["ts"] = now_ms
+    entry["type"] = event_type
+    entry["portions"] = portions
     data = _load()
     log = data.setdefault("_feeder_log", {}).setdefault(serial, [])
     # Deduplicate RFID-attributed eating sessions: skip if a pet_eating entry with the
@@ -366,10 +386,116 @@ def log_feeder_event(serial: str, event_type: str, portions: int = 0, extra: dic
                 break
             if prev.get("type") == "pet_eating" and prev.get("rfid_tag") == entry["rfid_tag"]:
                 return
-    log.append(entry)
+    # A feeder report of a meal that was already typed in by hand must not
+    # subtract the portions a second time.
+    if event_type == "food_dispensed" and entry.get("source") != "recorded":
+        log[:] = [
+            prev for prev in log
+            if not (
+                prev.get("type") == "food_dispensed"
+                and prev.get("source") == "recorded"
+                and abs(int(prev.get("ts") or 0) - now_ms) <= _RECORDED_MATCH_MS
+            )
+        ]
+    insert_at = len(log)
+    for i, prev in enumerate(log):
+        if (prev.get("ts") or 0) > now_ms:
+            insert_at = i
+            break
+    log.insert(insert_at, entry)
     if len(log) > 200:
         data["_feeder_log"][serial] = log[-200:]
     _save(data)
+
+
+def _dispense_near(serial: str, ts_ms: int, window_ms: int = _RECORDED_MATCH_MS) -> bool:
+    for entry in _load().get("_feeder_log", {}).get(serial, []):
+        if entry.get("type") != "food_dispensed":
+            continue
+        ts = entry.get("ts")
+        if isinstance(ts, bool) or not isinstance(ts, (int, float)):
+            continue
+        if abs(int(ts) - ts_ms) <= window_ms:
+            return True
+    return False
+
+
+def _food_record_result(serial: str, ts_ms: int) -> dict:
+    """Estimate after a hand-entered dispense was added or removed."""
+    cfg = get_devices().get(serial, {})
+    level = food_level_estimate(serial)
+    fill_ts = cfg.get("food_level_ts")
+    since = None
+    if isinstance(fill_ts, (int, float)) and not isinstance(fill_ts, bool):
+        since = float(fill_ts)
+        if since < 10_000_000_000:
+            since *= 1000
+    return {
+        "ok": True,
+        "counted": level is not None and since is not None and ts_ms >= since,
+        "estimate_set": level is not None,
+        "food_level_percent": None if level is None else level["percent"],
+        "food_liters_remaining": None if level is None else level["liters_remaining"],
+        "food_portions_remaining": None if level is None else level["portions_remaining"],
+        "last_fed_ts": cfg.get("last_fed_ts"),
+    }
+
+
+def record_missed_feeding(serial: str, portions: int, ts_ms: int) -> dict:
+    """Write a dispense the feeder never reported, and move Last Fed forward.
+
+    Food left is derived from these events, so the new row is enough to
+    update the estimate. Last Fed only moves when this meal is the newest.
+    """
+    if _dispense_near(serial, ts_ms):
+        raise FeedingAlreadyLogged()
+    log_feeder_event(serial, "food_dispensed", portions=portions,
+                     extra={"source": "recorded"}, ts_ms=ts_ms)
+    ts_sec = int(ts_ms // 1000)
+    try:
+        last_sec = int(get_devices().get(serial, {}).get("last_fed_ts") or 0)
+    except (TypeError, ValueError):
+        last_sec = 0
+    if ts_sec > last_sec:
+        save_device(serial, {"last_fed_ts": ts_sec})
+    return _food_record_result(serial, ts_ms)
+
+
+def remove_recorded_feeding(serial: str, ts_ms: int) -> dict:
+    """Delete one hand-entered dispense. Feeder-reported rows stay put."""
+    data = _load()
+    log = data.get("_feeder_log", {}).get(serial, [])
+    kept = []
+    removed = None
+    for entry in log:
+        if (
+            removed is None
+            and entry.get("type") == "food_dispensed"
+            and entry.get("source") == "recorded"
+            and entry.get("ts") == ts_ms
+        ):
+            removed = entry
+            continue
+        kept.append(entry)
+    if removed is None:
+        raise KeyError(ts_ms)
+    data.setdefault("_feeder_log", {})[serial] = kept
+    _save(data)
+    try:
+        last_sec = int(get_devices().get(serial, {}).get("last_fed_ts") or 0)
+    except (TypeError, ValueError):
+        last_sec = 0
+    if abs(last_sec - int(ts_ms // 1000)) <= 2:
+        newest = 0
+        for entry in kept:
+            if entry.get("type") != "food_dispensed":
+                continue
+            ts = entry.get("ts")
+            if isinstance(ts, bool) or not isinstance(ts, (int, float)):
+                continue
+            newest = max(newest, int(ts // 1000))
+        save_device(serial, {"last_fed_ts": newest or None})
+    return _food_record_result(serial, ts_ms)
 
 
 def get_feeder_log(serial: str, limit: int = 60) -> list:

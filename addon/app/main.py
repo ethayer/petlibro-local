@@ -880,6 +880,72 @@ async def handle_api_feeder_log(request):
     return web.json_response(storage.get_feeder_log(serial, limit))
 
 
+_RECORD_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000
+
+
+def _feeder_for_record(serial: str):
+    """Granary and One RFID share the dispense log that food left is counted from."""
+    if not _SAFE_ID_RE.match(serial):
+        return None, web.Response(status=400, text="Bad request")
+    device = storage.get_devices().get(serial)
+    if not device:
+        return None, web.Response(status=404, text="Unknown device")
+    if device.get("device_type") not in ("granary", "one_rfid"):
+        return None, web.Response(status=400, text="This feeder does not keep a food log")
+    return device, None
+
+
+async def handle_api_feeder_log_record(request):
+    """Record a dispense that never reached this log, so food left can catch up."""
+    import time
+    serial = request.match_info["serial"]
+    device, error = _feeder_for_record(serial)
+    if error is not None:
+        return error
+    try:
+        data = await request.json()
+    except Exception:
+        return web.Response(status=400, text="Bad request")
+    portions = data.get("portions")
+    max_n = 12 if device.get("device_type") == "granary" else 5
+    if isinstance(portions, bool) or not isinstance(portions, int) or not 1 <= portions <= max_n:
+        return web.Response(status=400, text=f"Portions must be a whole number from 1 to {max_n}")
+    ts = data.get("ts")
+    now_ms = int(time.time() * 1000)
+    if ts is None:
+        ts = now_ms
+    if isinstance(ts, bool) or not isinstance(ts, (int, float)):
+        return web.Response(status=400, text="Choose the time the feeding happened")
+    ts = int(ts)
+    if ts > now_ms + 120_000:
+        return web.Response(status=400, text="Feeding time cannot be in the future")
+    if ts < now_ms - _RECORD_MAX_AGE_MS:
+        return web.Response(status=400, text="Feeding time is more than 14 days ago")
+    try:
+        result = storage.record_missed_feeding(serial, portions, ts)
+    except storage.FeedingAlreadyLogged:
+        return web.Response(status=409, text="A feeding is already logged within 5 minutes of that time")
+    asyncio.ensure_future(devices.publish_ha_state(serial))
+    return web.json_response(result)
+
+
+async def handle_api_feeder_log_remove(request):
+    """Remove one hand-entered dispense and put the food-left estimate back."""
+    serial = request.match_info["serial"]
+    _device, error = _feeder_for_record(serial)
+    if error is not None:
+        return error
+    raw = request.query.get("ts", "")
+    if not raw.isdigit():
+        return web.Response(status=400, text="Bad request")
+    try:
+        result = storage.remove_recorded_feeding(serial, int(raw))
+    except KeyError:
+        return web.Response(status=404, text="That recorded feeding is not in the log")
+    asyncio.ensure_future(devices.publish_ha_state(serial))
+    return web.json_response(result)
+
+
 async def handle_api_fountain_log(request):
     serial = request.match_info["serial"]
     limit = min(int(request.query.get("limit", 60)), 200)
@@ -1165,6 +1231,8 @@ def main():
     app.router.add_post("/api/devices/{serial}/resave-creds", handle_api_device_resave_creds)
     app.router.add_get("/api/devices/{serial}/intake",     handle_api_device_intake)
     app.router.add_get("/api/devices/{serial}/feeder-log",     handle_api_feeder_log)
+    app.router.add_post("/api/devices/{serial}/feeder-log",    handle_api_feeder_log_record)
+    app.router.add_delete("/api/devices/{serial}/feeder-log",  handle_api_feeder_log_remove)
     app.router.add_get("/api/devices/{serial}/fountain-log",   handle_api_fountain_log)
     app.router.add_get("/api/devices/{serial}/feeding-plans",  handle_api_feeding_plans_get)
     app.router.add_post("/api/devices/{serial}/feeding-plans", handle_api_feeding_plans_post)

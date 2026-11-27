@@ -87,7 +87,10 @@ function renderDeviceTab(tabName) {
     content.innerHTML = `<p style="color:var(--pl-subtext);padding:16px 0;text-align:center">Loading...</p>`;
     if (_currentDevice.device_type === "one_rfid" || _currentDevice.device_type === "granary" || _currentDevice.device_type === "polar") {
       api("GET", `/api/devices/${_currentDevice.serial}/feeder-log`)
-        .then(log => { content.innerHTML = buildFeederLogTab(_currentDevice, log); })
+        .then(log => {
+          content.innerHTML = buildFeederLogTab(_currentDevice, log);
+          wireRecordFeeding(_currentDevice);
+        })
         .catch(() => { content.innerHTML = `<p style="color:var(--pl-danger);padding:16px 0">${t("device_modal.load_failed_log")}</p>`; });
     } else if (_currentDevice.device_type?.startsWith("dockstream")) {
       api("GET", `/api/devices/${_currentDevice.serial}/fountain-log`)
@@ -682,9 +685,41 @@ function buildLogTab(device, history) {
 }
 
 // ── Feeder log tab ────────────────────────────────────────────────────────
+let _recordNote = "";
+
+function _localDatetimeValue(ms) {
+  const d = new Date(ms);
+  const pad = n => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function recordFeedingForm(device) {
+  if (device.device_type !== "granary" && device.device_type !== "one_rfid") return "";
+  const options = _portionRange(device).map(n =>
+    `<option value="${n}"${n === 1 ? " selected" : ""}>${escHtml(fmtPortions(n, device.calibrated_grams_per_portion, device.feed_unit))}</option>`
+  ).join("");
+  return `<div style="margin-bottom:18px">
+    <div class="tab-section-heading">${t("log.record_heading")}</div>
+    <p class="form-hint">${t("log.record_hint")}</p>
+    <div style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap">
+      <div>
+        <label class="form-label">${t("overview.portions")}</label>
+        <select class="form-input" id="record-portions" style="width:120px">${options}</select>
+      </div>
+      <div style="flex:1;min-width:180px">
+        <label class="form-label">${t("log.record_when")}</label>
+        <input class="form-input" id="record-when" type="datetime-local" value="${_localDatetimeValue(Date.now())}">
+      </div>
+    </div>
+    <button class="btn-primary" id="btn-record-feeding" style="width:100%;margin-top:8px">${t("log.record_button")}</button>
+    <p class="form-hint" id="record-feeding-status"></p>
+  </div>`;
+}
+
 function buildFeederLogTab(device, entries) {
+  const form = recordFeedingForm(device);
   if (!entries || !entries.length) {
-    return `<div style="text-align:center;padding:32px 0">
+    return `${form}<div style="text-align:center;padding:32px 0">
       <div style="font-size:40px;margin-bottom:8px">🐾</div>
       <p class="form-hint">${t("log.no_activity")}</p>
     </div>`;
@@ -703,9 +738,13 @@ function buildFeederLogTab(device, entries) {
     if (e.type === "food_dispensed") {
       const portions = fmtPortions(e.portions, device.calibrated_grams_per_portion, device.feed_unit);
       const key = e.source === "manual" ? "log.food_dispensed_manual"
+        : e.source === "recorded" ? "log.food_dispensed_recorded"
         : e.source === "scheduled" ? "log.food_dispensed_scheduled"
         : "log.food_dispensed"; // older entries logged before this distinction existed
-      line = `<span style="color:var(--pl-subtext)">${escHtml(fmtTime(e.ts))}</span> ${t(key, {portions: escHtml(portions)})}`;
+      const remove = e.source === "recorded"
+        ? ` <button type="button" class="btn-secondary record-remove" data-ts="${Number(e.ts)}" style="margin-left:8px;padding:2px 8px;font-size:12px">${t("log.record_remove")}</button>`
+        : "";
+      line = `<span style="color:var(--pl-subtext)">${escHtml(fmtTime(e.ts))}</span> ${t(key, {portions: escHtml(portions)})}${remove}`;
     } else if (e.type === "pet_eating") {
       const who = petName ? escHtml(petName) : t("pet.unnamed");
       line = `<span style="color:var(--pl-subtext)">${escHtml(fmtTime(e.ts))}</span> ${t("log.pet_ate", {name: who, duration: escHtml(fmtDuration(e.duration_secs))})}`;
@@ -719,7 +758,86 @@ function buildFeederLogTab(device, entries) {
     return `${dateHeader}<div style="padding:6px 0;border-bottom:1px solid var(--pl-border);font-size:0.9rem">${line}</div>`;
   }).join("");
 
-  return `<div class="tab-section-heading">${t("log.activity_heading")}</div>${rows}`;
+  return `${form}<div class="tab-section-heading">${t("log.activity_heading")}</div>${rows}`;
+}
+
+function _recordStatusText(res) {
+  if (!res.estimate_set) return t("log.record_saved_no_fill");
+  if (!res.counted) return t("log.record_saved_before_fill");
+  return t("log.record_saved");
+}
+
+function _applyFoodRecord(device, res) {
+  _patchDevice(device.serial, {
+    food_level_percent: res.food_level_percent,
+    food_liters_remaining: res.food_liters_remaining,
+    food_portions_remaining: res.food_portions_remaining,
+    last_fed_ts: res.last_fed_ts,
+  });
+  renderDevices();
+}
+
+function wireRecordFeeding(device) {
+  const status = document.getElementById("record-feeding-status");
+  if (status && _recordNote) {
+    status.textContent = _recordNote;
+    _recordNote = "";
+  }
+  const btn = document.getElementById("btn-record-feeding");
+  if (btn) {
+    btn.onclick = async () => {
+      const portions = parseInt(document.getElementById("record-portions").value, 10);
+      const when = document.getElementById("record-when").value;
+      if (!when) {
+        if (status) status.textContent = t("log.record_need_time");
+        return;
+      }
+      const ts = new Date(when).getTime();
+      if (Number.isNaN(ts)) {
+        if (status) status.textContent = t("log.record_need_time");
+        return;
+      }
+      const label = document.getElementById("record-portions").selectedOptions[0].textContent;
+      const whenLabel = new Date(ts).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+      if (!await plConfirm({
+        title: t("log.record_heading"),
+        message: t("log.record_confirm", { portions: label, when: whenLabel }),
+        confirmText: t("log.record_button"),
+        cancelText: t("common.cancel"),
+        focus: "confirm",
+      })) return;
+      btn.disabled = true;
+      try {
+        const res = await api("POST", `/api/devices/${device.serial}/feeder-log`, { portions, ts });
+        _applyFoodRecord(device, res);
+        _recordNote = _recordStatusText(res);
+        renderDeviceTab("log");
+      } catch (e) {
+        btn.disabled = false;
+        if (status) status.textContent = String(e.message || e).replace(/^\d+\s+/, "");
+      }
+    };
+  }
+  document.querySelectorAll(".record-remove").forEach(removeBtn => {
+    removeBtn.onclick = async () => {
+      if (!await plConfirm({
+        message: t("log.record_remove_confirm"),
+        confirmText: t("common.delete"),
+        cancelText: t("common.cancel"),
+        danger: true,
+      })) return;
+      removeBtn.disabled = true;
+      try {
+        const res = await api("DELETE", `/api/devices/${device.serial}/feeder-log?ts=${encodeURIComponent(removeBtn.dataset.ts)}`);
+        _applyFoodRecord(device, res);
+        _recordNote = t("log.record_removed");
+        renderDeviceTab("log");
+      } catch (e) {
+        removeBtn.disabled = false;
+        if (status) status.textContent = String(e.message || e).replace(/^\d+\s+/, "");
+      }
+    };
+  });
 }
 
 // ── Fountain log tab ──────────────────────────────────────────────────────

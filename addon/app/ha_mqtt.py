@@ -1031,6 +1031,8 @@ async def publish_state(client, serial: str, cfg: dict, state: dict, plans: list
         if last_fed:
             dt = datetime.datetime.fromtimestamp(int(last_fed), tz=datetime.timezone.utc)
             await client.publish(state_topic(serial, "last_fed"), dt.isoformat(), retain=True)
+        else:
+            await client.publish(state_topic(serial, "last_fed"), "None", retain=True)
 
         last_eating = cfg.get("last_eating_secs")
         if last_eating is not None:
@@ -1128,6 +1130,8 @@ async def publish_state(client, serial: str, cfg: dict, state: dict, plans: list
         if last_fed:
             dt = datetime.datetime.fromtimestamp(int(last_fed), tz=datetime.timezone.utc)
             await client.publish(state_topic(serial, "last_fed"), dt.isoformat(), retain=True)
+        else:
+            await client.publish(state_topic(serial, "last_fed"), "None", retain=True)
 
         if plans is not None:
             next_ts = _next_meal_ts(plans)
