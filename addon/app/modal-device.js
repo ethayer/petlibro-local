@@ -455,6 +455,14 @@ function foodCapacityControl(device) {
     value="${saved ?? ""}" style="max-width:120px;margin-bottom:6px">`;
 }
 
+function foodScoopHint(device) {
+  if (device.food_portion_ml_measured) {
+    return t("maint.food_scoop_measured", {ml: device.food_ml_per_portion});
+  }
+  if (device.food_grams_per_cup) return t("maint.food_scoop_need_portion");
+  return t("maint.food_scoop_nominal");
+}
+
 function foodCapacityHint(device) {
   const choices = device.food_tank_choices || [];
   const model = device.food_tank_model;
@@ -500,6 +508,10 @@ function buildMaintenanceTab(device) {
     <label class="form-label">${t("maint.food_capacity")}</label>
     ${foodCapacityControl(device)}
     <p class="form-hint">${foodCapacityHint(device)}</p>
+    <label class="form-label">${t("maint.food_grams_per_cup")}</label>
+    <input class="form-input" id="maint-food-grams-per-cup" type="number" min="20" max="400" step="0.1"
+      value="${device.food_grams_per_cup ?? ""}" style="max-width:120px;margin-bottom:6px">
+    <p class="form-hint">${foodScoopHint(device)}</p>
     <div style="font-size:13px;margin-bottom:10px">${t("maint.food_estimate")}: <span style="color:${foodCol}">${escHtml(foodLeft)}</span></div>
     <label class="form-label">${t("maint.food_fill_amount")}</label>
     <div style="display:flex;gap:8px;margin-bottom:6px;flex-wrap:wrap">
@@ -1805,6 +1817,9 @@ function wireDeviceTabHandlers(tabName) {
         food_capacity_liters: fresh.food_capacity_liters,
         food_fill_percent: fresh.food_fill_percent,
         food_level_ts: fresh.food_level_ts,
+        food_grams_per_cup: fresh.food_grams_per_cup,
+        food_ml_per_portion: fresh.food_ml_per_portion,
+        food_portion_ml_measured: fresh.food_portion_ml_measured,
         food_level_percent: fresh.food_level_percent,
         food_liters_remaining: fresh.food_liters_remaining,
         food_portions_remaining: fresh.food_portions_remaining,
@@ -1818,6 +1833,21 @@ function wireDeviceTabHandlers(tabName) {
         await api("POST", `/api/devices/${d.serial}`, {food_capacity_liters: capacity});
         _patchDevice(d.serial, {food_capacity_liters: capacity});
         try { await _reloadFoodEstimate(); } catch (e) { /* capacity is saved; the next poll fills the estimate */ }
+        renderDeviceTab("maintenance");
+      };
+    }
+    const foodCupEl = document.getElementById("maint-food-grams-per-cup");
+    if (foodCupEl) {
+      foodCupEl.onchange = async () => {
+        const raw = foodCupEl.value.trim();
+        let grams = null;
+        if (raw !== "") {
+          grams = Math.round(parseFloat(raw) * 10) / 10;
+          if (!(grams >= 20 && grams <= 400)) return;
+        }
+        await api("POST", `/api/devices/${d.serial}`, {food_grams_per_cup: grams});
+        _patchDevice(d.serial, {food_grams_per_cup: grams});
+        try { await _reloadFoodEstimate(); } catch (e) { /* cup weight is saved; the next poll fills the estimate */ }
         renderDeviceTab("maintenance");
       };
     }

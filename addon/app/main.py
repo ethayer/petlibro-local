@@ -66,6 +66,10 @@ def _devices_with_state() -> list:
         intake_today = storage.get_intake_today(serial)
         feeding_plans = storage.get_device_feeding_plans(serial)
         level = storage.food_level_estimate(serial)
+        portion_ml, portion_measured = storage.portion_volume_ml(
+            cfg.get("calibrated_grams_per_portion"),
+            cfg.get("food_grams_per_cup"),
+        )
         tank_model = None
         tank_choices = None
         if cfg.get("device_type") == "granary":
@@ -81,6 +85,8 @@ def _devices_with_state() -> list:
             "food_level_percent": None if level is None else level["percent"],
             "food_liters_remaining": None if level is None else level["liters_remaining"],
             "food_portions_remaining": None if level is None else level["portions_remaining"],
+            "food_ml_per_portion": round(portion_ml, 1),
+            "food_portion_ml_measured": portion_measured,
             "food_tank_model": tank_model,
             "food_tank_choices": tank_choices,
         })
@@ -311,6 +317,9 @@ async def handle_api_device_post(request):
         if bad:
             return web.Response(status=400, text=bad)
         bad = _reject_number_field(data, "food_fill_percent", 0, 100, "Fill amount must be a percent from 0 to 100", places=0)
+        if bad:
+            return web.Response(status=400, text=bad)
+        bad = _reject_number_field(data, "food_grams_per_cup", 20, 400, "Cup weight must be between 20 and 400 grams", places=1)
         if bad:
             return web.Response(status=400, text=bad)
         if "notify_mobile_services" in data:

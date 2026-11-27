@@ -110,7 +110,7 @@ The full list, with details, is in [Features](docs/features.md). In short:
 
 ## Food remaining estimate
 
-Granary and One RFID feeders do not report a fill level. Petlibro Local estimates one from the tank size and the portions dispensed since the last recorded fill. Recording a fill counts as full unless you enter a lower percent, for a hopper you could not fill completely. One portion is the feeder's 20 ml scoop.
+Granary and One RFID feeders do not report a fill level. Petlibro Local estimates one from the tank size and the portions dispensed since the last recorded fill. Recording a fill counts as full unless you enter a lower percent, for a hopper you could not fill completely. Until you measure this food, one portion is a nominal 20 ml scoop. Weigh one level cup of the kibble and enter the grams on the feeder's Maintenance tab. With a portion calibration already saved, the estimate uses `grams per portion × 240 / grams per cup` instead of 20 ml. The same cup weight goes on every feeder that uses that food. Set level only corrects the current reading. It does not change the scoop size.
 
 The tank size comes from the model when that model has one published size. The plain Granary, PLAF103, is sold as both a 3 L tank and a 5 L tank and reports the same model either way, so you pick the size once. The camera Granary (PLAF203), Granary 2 (PLAF105), and Granary 2 Vision (PLAF205) are 5 L.
 
