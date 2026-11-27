@@ -111,6 +111,7 @@ function renderDevices() {
           <div class="card-stat">
             <div class="stat-label">${t("card.food")}</div>
             <div class="stat-value${(d.surplusGrain === false || (d.food_level_percent != null && d.food_level_percent <= 15)) ? " danger" : " accent"}">${d.food_level_percent != null ? `${d.food_level_percent}%` : (d.surplusGrain === false ? t("food.low") : d.surplusGrain === true ? t("food.ok") : "—")}</div>
+            ${d.food_days_remaining == null ? "" : `<div class="stat-label" style="margin-top:2px">${escHtml(foodDaysShort(d.food_days_remaining))}</div>`}
           </div>
           ${d.device_type === "one_rfid" ? `
           <div class="card-stat stat-secondary">

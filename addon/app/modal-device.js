@@ -480,9 +480,11 @@ function buildMaintenanceTab(device) {
   if (device.device_type === "one_rfid" || device.device_type === "granary") {
     const foodDays = foodRefillDaysRemaining(device);
     const foodPct = device.food_level_percent;
+    const foodLeftDays = foodDaysText(device.food_days_remaining);
     const foodLeft = foodPct == null
       ? t("maint.food_estimate_unset")
-      : t("maint.food_estimate_value", {percent: foodPct, liters: device.food_liters_remaining ?? 0});
+      : t("maint.food_estimate_value", {percent: foodPct, liters: device.food_liters_remaining ?? 0})
+        + (foodLeftDays ? ` · ${foodLeftDays}` : "");
     const foodCol = (device.surplusGrain === false || (foodPct != null && foodPct <= 15)) ? "var(--pl-danger)" : "var(--pl-accent)";
     const dDays    = desiccantDaysRemaining(device);
     const bowlDays = bowlDaysRemaining(device);
@@ -784,6 +786,7 @@ function _applyFoodRecord(device, res) {
     food_level_percent: res.food_level_percent,
     food_liters_remaining: res.food_liters_remaining,
     food_portions_remaining: res.food_portions_remaining,
+    food_days_remaining: res.food_days_remaining,
     last_fed_ts: res.last_fed_ts,
   });
   renderDevices();
@@ -1823,6 +1826,7 @@ function wireDeviceTabHandlers(tabName) {
         food_level_percent: fresh.food_level_percent,
         food_liters_remaining: fresh.food_liters_remaining,
         food_portions_remaining: fresh.food_portions_remaining,
+        food_days_remaining: fresh.food_days_remaining,
       });
     }
     const foodCapacityEl = document.getElementById("maint-food-capacity");

@@ -85,6 +85,7 @@ def _devices_with_state() -> list:
             "food_level_percent": None if level is None else level["percent"],
             "food_liters_remaining": None if level is None else level["liters_remaining"],
             "food_portions_remaining": None if level is None else level["portions_remaining"],
+            "food_days_remaining": None if level is None else storage.food_days_remaining_for(serial, level["portions_remaining"]),
             "food_ml_per_portion": round(portion_ml, 1),
             "food_portion_ml_measured": portion_measured,
             "food_tank_model": tank_model,

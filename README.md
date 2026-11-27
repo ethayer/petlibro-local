@@ -114,7 +114,7 @@ Granary and One RFID feeders do not report a fill level. Petlibro Local estimate
 
 The tank size comes from the model when that model has one published size. The plain Granary, PLAF103, is sold as both a 3 L tank and a 5 L tank and reports the same model either way, so you pick the size once. The camera Granary (PLAF203), Granary 2 (PLAF105), and Granary 2 Vision (PLAF205) are 5 L.
 
-Home Assistant gets a **Food Remaining** sensor, in percent. The feeder's own low-food warning is still the hard signal. This estimate drifts as kibble settles or a fill is short of what you entered.
+Home Assistant gets a **Food Remaining** sensor, in percent. Its attributes include how many days the current schedule will take to use what is left. The feeder's own low-food warning is still the hard signal. This estimate drifts as kibble settles or a fill is short of what you entered.
 
 ## Running as a container
 

@@ -439,6 +439,7 @@ def _food_record_result(serial: str, ts_ms: int) -> dict:
         "food_level_percent": None if level is None else level["percent"],
         "food_liters_remaining": None if level is None else level["liters_remaining"],
         "food_portions_remaining": None if level is None else level["portions_remaining"],
+        "food_days_remaining": None if level is None else food_days_remaining_for(serial, level["portions_remaining"]),
         "last_fed_ts": cfg.get("last_fed_ts"),
     }
 
@@ -592,6 +593,62 @@ def food_level_estimate(serial: str) -> dict | None:
         events,
         ml,
     )
+
+
+def food_days_remaining(portions_remaining, plans, now=None) -> float | None:
+    """Days until the hopper is empty at the current schedule.
+
+    Walks enabled meals forward from now, in UTC, and stops at the meal that
+    uses the last remaining portion. Skipped meals and a paused schedule (an
+    empty plan list) do not count. Returns None when there is no estimate or
+    no meal that will use the food. 0 means nothing is left.
+    """
+    if isinstance(portions_remaining, bool) or not isinstance(portions_remaining, (int, float)):
+        return None
+    if portions_remaining <= 0:
+        return 0.0
+    if now is None:
+        now = datetime.datetime.now(datetime.timezone.utc)
+    elif now.tzinfo is None:
+        now = now.replace(tzinfo=datetime.timezone.utc)
+    usable = []
+    for plan in plans or []:
+        if not isinstance(plan, dict) or plan.get("_enabled") is False:
+            continue
+        repeat_day = plan.get("repeatDay") or []
+        try:
+            hour, minute = (int(x) for x in str(plan.get("executionTime") or "").split(":"))
+        except (ValueError, AttributeError):
+            continue
+        portions = plan.get("grainNum") or 0
+        if isinstance(portions, bool) or not isinstance(portions, (int, float)) or portions <= 0:
+            continue
+        if not repeat_day:
+            continue
+        usable.append((hour, minute, set(repeat_day), float(portions), plan))
+    if not usable:
+        return None
+    left = float(portions_remaining)
+    for day_offset in range(366):
+        day = now.date() + datetime.timedelta(days=day_offset)
+        meals = []
+        for hour, minute, repeat_day, portions, plan in usable:
+            if day.weekday() + 1 not in repeat_day:
+                continue
+            when = datetime.datetime(day.year, day.month, day.day, hour, minute, tzinfo=datetime.timezone.utc)
+            if when <= now or occurrence_skipped(plan, when.timestamp()):
+                continue
+            meals.append((when, portions))
+        for when, portions in sorted(meals):
+            left -= portions
+            if left <= 0:
+                days = (when - now).total_seconds() / 86400
+                return round(days, 2) if days > 0 else 0.01
+    return None
+
+
+def food_days_remaining_for(serial: str, portions_remaining) -> float | None:
+    return food_days_remaining(portions_remaining, get_active_feeding_plans(serial))
 
 
 def log_fountain_event(serial: str, event_type: str, grams: float = 0, extra: dict | None = None):

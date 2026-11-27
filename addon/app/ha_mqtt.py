@@ -927,6 +927,7 @@ async def _publish_food_remaining(client, serial: str):
             "liters_remaining": level["liters_remaining"],
             "portions_remaining": level["portions_remaining"],
             "portions_dispensed": level["portions_dispensed"],
+            "days_remaining": storage.food_days_remaining_for(serial, level["portions_remaining"]),
         }),
         retain=True,
     )
